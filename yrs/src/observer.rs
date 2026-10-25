@@ -97,8 +97,9 @@ where
     pub fn subscribe_with(&self, id: Origin, callback: F) {
         let inner = self.inner();
         let mut node = Arc::new(Node::new(id.clone(), callback));
-        let cur = inner.head.load();
         let head = loop {
+            // reload the head on every attempt: a concurrent unsubscribe may have swapped it
+            let cur = inner.head.load();
             {
                 // update new node next pointer to point to current head
                 // it's safe to unwrap, since until current node is successfully inserted
@@ -356,6 +357,28 @@ mod test {
 
         assert_eq!(s1_state.load(Ordering::Acquire), 1);
         assert_eq!(s2_state.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    #[cfg(feature = "sync")]
+    fn concurrent_subscribe_and_drop_finish() {
+        let o: Arc<Observer<Box<dyn Fn(u32) + Send + Sync + 'static>>> = Arc::new(Observer::new());
+        let (done, finished) = std::sync::mpsc::channel();
+        for _ in 0..4 {
+            let o = o.clone();
+            let done = done.clone();
+            std::thread::spawn(move || {
+                for _ in 0..10_000 {
+                    drop(o.subscribe(Box::new(|_| {})));
+                }
+                done.send(()).unwrap();
+            });
+        }
+        for _ in 0..4 {
+            finished
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .expect("a subscribe spun on a stale head");
+        }
     }
 
     #[test]
