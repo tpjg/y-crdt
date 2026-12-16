@@ -13,8 +13,8 @@ use crate::updates::decoder::{Decode, Decoder};
 use crate::updates::encoder::{Encode, Encoder};
 use crate::utils::OptionExt;
 use crate::*;
+use compact_str::CompactString;
 use serde::{Deserialize, Serialize};
-use smallstr::SmallString;
 use std::collections::HashSet;
 use std::convert::TryFrom;
 use std::fmt::Formatter;
@@ -1384,7 +1384,7 @@ impl Item {
 
 #[derive(PartialEq, PartialOrd, Eq, Ord, Debug, Clone)]
 pub struct SplittableString {
-    content: SmallString<[u8; 8]>,
+    content: CompactString,
 }
 
 impl SplittableString {
@@ -1445,9 +1445,9 @@ impl std::fmt::Display for SplittableString {
     }
 }
 
-impl Into<SmallString<[u8; 8]>> for SplittableString {
+impl Into<CompactString> for SplittableString {
     #[inline(always)]
-    fn into(self) -> SmallString<[u8; 8]> {
+    fn into(self) -> CompactString {
         self.content
     }
 }
@@ -1459,15 +1459,15 @@ impl Into<Box<str>> for SplittableString {
     }
 }
 
-impl From<SmallString<[u8; 8]>> for SplittableString {
-    fn from(content: SmallString<[u8; 8]>) -> Self {
+impl From<CompactString> for SplittableString {
+    fn from(content: CompactString) -> Self {
         SplittableString { content }
     }
 }
 
 impl<'a> From<&'a str> for SplittableString {
     fn from(str: &'a str) -> Self {
-        Self::from(SmallString::from_str(str))
+        Self::from(CompactString::from(str))
     }
 }
 
@@ -2123,7 +2123,7 @@ where
 }
 
 #[derive(Debug)]
-pub(crate) struct PrelimString(pub SmallString<[u8; 8]>);
+pub(crate) struct PrelimString(pub CompactString);
 
 impl Prelim for PrelimString {
     type Return = Unused;
