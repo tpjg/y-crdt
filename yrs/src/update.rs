@@ -1332,6 +1332,32 @@ mod test {
         assert_eq!(str, "nenor");
     }
 
+    #[test]
+    fn update_with_invalid_utf8_is_refused() {
+        // 24 bytes: the longest inline `CompactString`, whose last byte is its tag
+        let text = "0123456789abcdefghijklmn";
+        let doc = Doc::with_client_id(1);
+        let txt = doc.get_or_insert_text("t");
+        txt.push(&mut doc.transact_mut(), text);
+        let txn = doc.transact();
+        let corrupt = |mut update: Vec<u8>, last: u8| {
+            let at = update
+                .windows(text.len())
+                .position(|w| w == text.as_bytes())
+                .unwrap();
+            update[at + text.len() - 1] = last;
+            update
+        };
+        let v1 = txn.encode_state_as_update_v1(&StateVector::default());
+        let v2 = txn.encode_state_as_update_v2(&StateVector::default());
+        assert!(Update::decode_v1(&corrupt(v1.clone(), b'z')).is_ok());
+        assert!(Update::decode_v2(&corrupt(v2.clone(), b'z')).is_ok());
+        for last in [0xC0, 0xD8, 0xD9, 0xFF] {
+            assert!(Update::decode_v1(&corrupt(v1.clone(), last)).is_err());
+            assert!(Update::decode_v2(&corrupt(v2.clone(), last)).is_err());
+        }
+    }
+
     fn decode_update(bin: &[u8]) -> Update {
         Update::decode(&mut DecoderV1::new(Cursor::new(bin))).unwrap()
     }

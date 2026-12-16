@@ -131,10 +131,11 @@ pub trait Read: Sized {
         T::read_signed(self)
     }
 
-    /// Read string of variable length.
+    /// Read string of variable length. Bytes that are not UTF-8 are an error:
+    /// `CompactString` tells an inline string from a heap pointer by its last
+    /// byte, so it must never hold them.
     fn read_string(&mut self) -> Result<&str, Error> {
-        let buf = self.read_buf()?;
-        Ok(unsafe { std::str::from_utf8_unchecked(buf) })
+        std::str::from_utf8(self.read_buf()?).map_err(|_| Error::UnexpectedValue)
     }
 
     /// Read float32 in big endian order
