@@ -130,31 +130,69 @@ impl ClientBlockList {
     /// later on rewire left/right neighbor changes that may have occurred as a result of squashing
     /// and block removal.
     pub(crate) fn squash_left(&mut self, index: usize) {
-        let (l, r) = self.list.split_at_mut(index);
-        let left = &mut l[index - 1];
-        let right = &mut r[0];
-        match (left, right) {
+        if self.squash(index - 1, index) {
+            self.list.remove(index);
+        }
+    }
+
+    /// Tries to squash every block in `from..=to` into its left neighbor. Squashed blocks stay in
+    /// the list and their positions are added to `squashed`, for [Self::remove_squashed] to remove
+    /// all at once: removing a block moves all blocks that follow it.
+    pub(crate) fn squash_range(&mut self, from: usize, to: usize, squashed: &mut Vec<usize>) {
+        // left to right, so that contents grow by appending
+        let mut left = from - 1;
+        for index in from..=to {
+            if self.squash(left, index) {
+                squashed.push(index);
+            } else {
+                left = index;
+            }
+        }
+    }
+
+    /// Removes the blocks that [Self::squash_range] squashed.
+    pub(crate) fn remove_squashed(&mut self, mut squashed: Vec<usize>) {
+        squashed.sort_unstable();
+        let Some(&first) = squashed.first() else {
+            return;
+        };
+        let mut squashed = squashed.into_iter().peekable();
+        let mut end = first;
+        for index in first..self.list.len() {
+            if squashed.next_if_eq(&index).is_none() {
+                self.list.swap(end, index);
+                end += 1;
+            }
+        }
+        self.list.truncate(end);
+    }
+
+    /// Tries to append the block at position `right` to the one at `left`, its left neighbor.
+    fn squash(&mut self, left: usize, right: usize) -> bool {
+        let (l, r) = self.list.split_at_mut(right);
+        match (&mut l[left], &mut r[0]) {
             (BlockCell::GC(left), BlockCell::GC(right)) => {
                 left.end = right.end;
-                self.list.remove(index);
+                true
             }
             (BlockCell::Block(left), BlockCell::Block(right)) => {
                 let mut left = ItemPtr::from(left);
                 let right = ItemPtr::from(right);
-                if left.try_squash(right) {
-                    if let Some(key) = right.parent_sub.as_deref() {
-                        if let TypePtr::Branch(mut parent) = right.parent {
-                            if let Some(e) = parent.map.get_mut(key) {
-                                if right == *e {
-                                    *e = ItemPtr::from(left);
-                                }
+                if !left.try_squash(right) {
+                    return false;
+                }
+                if let Some(key) = right.parent_sub.as_deref() {
+                    if let TypePtr::Branch(mut parent) = right.parent {
+                        if let Some(e) = parent.map.get_mut(key) {
+                            if right == *e {
+                                *e = ItemPtr::from(left);
                             }
                         }
                     }
-                    self.list.remove(index);
                 }
+                true
             }
-            _ => { /* cannot squash incompatible types */ }
+            _ => false, // cannot squash incompatible types
         }
     }
 }

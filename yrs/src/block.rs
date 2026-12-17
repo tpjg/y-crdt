@@ -784,7 +784,7 @@ impl ItemPtr {
                     && self.moved == other.moved
                     && self.content.try_squash(&other.content)
         {
-            self.len = self.content.len(OffsetKind::Utf16);
+            self.len += other.len;
             if let Some(mut right_right) = other.right {
                 right_right.left = Some(*self);
             }

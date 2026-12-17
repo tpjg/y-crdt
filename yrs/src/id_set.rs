@@ -573,17 +573,20 @@ impl DeleteSet {
         // try to merge deleted / gc'd items
         for (&client, range) in self.iter() {
             let blocks = store.blocks.get_client_blocks_mut(client);
+            let mut squashed = Vec::new();
+            // from the last range to the first: squashed blocks are still in the list, all of them
+            // after the range at hand
             for r in range.iter().rev() {
-                // start with merging the item next to the last deleted item
-                let mut si =
+                // end with the item next to the last deleted item
+                let to =
                     (blocks.len() - 1).min(1 + blocks.find_pivot(r.end - 1).unwrap_or_default());
-                let mut block = &blocks[si];
-                while si > 0 && block.clock_start() >= r.start {
-                    blocks.squash_left(si);
-                    si -= 1;
-                    block = &blocks[si];
+                let mut from = to + 1;
+                while from > 1 && blocks[from - 1].clock_start() >= r.start {
+                    from -= 1;
                 }
+                blocks.squash_range(from, to, &mut squashed);
             }
+            blocks.remove_squashed(squashed);
         }
     }
 
@@ -721,13 +724,17 @@ impl<'ds> TxnIterator for DeletedBlocks<'ds> {
 #[cfg(test)]
 mod test {
     use crate::block::ItemContent;
+    use crate::branch::{Branch, BranchPtr};
     use crate::id_set::{IdRange, IdSet};
     use crate::iter::TxnIterator;
     use crate::slice::BlockSlice;
     use crate::test_utils::exchange_updates;
+    use crate::types::Delta;
     use crate::updates::decoder::{Decode, DecoderV1};
     use crate::updates::encoder::{Encode, Encoder, EncoderV1};
-    use crate::{DeleteSet, Doc, Options, ReadTxn, Text, Transact, ID};
+    use crate::{
+        Array, ArrayRef, DeleteSet, Doc, MapPrelim, Options, ReadTxn, Text, TextRef, Transact, ID,
+    };
     use std::collections::HashSet;
     use std::fmt::Debug;
 
@@ -919,5 +926,26 @@ mod test {
         assert_eq!(start, 5);
         assert_eq!(end, 5);
         assert!(i.next(&txn).is_none());
+    }
+
+    /// Quadratic, merging this many blocks would take minutes.
+    #[test]
+    fn many_blocks_are_squashed_quickly() {
+        let started = std::time::Instant::now();
+        let doc = Doc::with_client_id(1);
+        let array = doc.get_or_insert_array("array");
+        let text = doc.get_or_insert_text("text");
+        for _ in 0..2 {
+            let mut txn = doc.transact_mut();
+            let nested = (0..300_000).map(|_| Delta::Inserted(MapPrelim::default(), None));
+            // an array takes a delta as a text does, which is much faster than by index
+            TextRef::from(BranchPtr::from(<ArrayRef as AsRef<Branch>>::as_ref(&array)))
+                .apply_delta(&mut txn, nested);
+            text.apply_delta(&mut txn, (0..300_000).map(|_| Delta::Inserted("a", None)));
+        }
+        assert_eq!(text.len(&doc.transact()), 600_000);
+        array.remove_range(&mut doc.transact_mut(), 0, 600_000);
+        assert_eq!(array.len(&doc.transact()), 0);
+        assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
     }
 }
